@@ -4,8 +4,10 @@ import { Result, useAtomSet, useAtomValue } from "@effect-atom/atom-react"
 import { useAgentClient } from "@magnitudedev/client-common"
 import {
   ServerSettingsFailed,
+  WEB_SEARCH_MAX_READ_PAGES,
   WEB_SEARCH_MAX_RESULTS,
   webSearchUrlProblem,
+  type WebSearchCategory,
   type WebSearchSettings,
 } from "@magnitudedev/sdk"
 import { GlobeIcon } from "@phosphor-icons/react"
@@ -20,6 +22,33 @@ import { Switch } from "./ui/switch"
 const resultOptions = Array.from({ length: WEB_SEARCH_MAX_RESULTS }, (_, index) => ({
   value: String(index + 1),
   label: index === 0 ? "1 result" : `${index + 1} results`,
+}))
+
+const categoryOptions: ReadonlyArray<{ readonly value: WebSearchCategory; readonly label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "general", label: "General" },
+  { value: "news", label: "News" },
+]
+
+const LANGUAGES: ReadonlyArray<{ readonly value: string; readonly label: string }> = [
+  { value: "fr", label: "French (fr)" },
+  { value: "en", label: "English (en)" },
+  { value: "es", label: "Spanish (es)" },
+  { value: "de", label: "German (de)" },
+  { value: "it", label: "Italian (it)" },
+  { value: "pt", label: "Portuguese (pt)" },
+  { value: "nl", label: "Dutch (nl)" },
+  { value: "auto", label: "Automatic" },
+  { value: "all", label: "All languages" },
+]
+
+/** The language choices, with a hand-edited language kept so it is shown and preserved. */
+const languageOptions = (current: string) =>
+  LANGUAGES.some((option) => option.value === current) ? LANGUAGES : [...LANGUAGES, { value: current, label: current }]
+
+const readPageOptions = Array.from({ length: WEB_SEARCH_MAX_READ_PAGES + 1 }, (_, count) => ({
+  value: String(count),
+  label: count === 0 ? "Off (snippets only)" : count === 1 ? "First page" : `First ${count} pages`,
 }))
 
 /** A settings mutation's failure as a sentence, once it has settled. */
@@ -70,7 +99,7 @@ function WebSearchForm({ saved }: { readonly saved: WebSearchSettings }) {
   }
   const saveError = failureText(saving, "Your previous web search settings are still in use.")
   const testError = failureText(testing, "The test search could not be run.")
-  const testResult = tested && !testing.waiting && Result.isSuccess(testing) ? testing.value.results : undefined
+  const testResult = tested && !testing.waiting && Result.isSuccess(testing) ? testing.value : undefined
   return <>
     <SettingsGroup>
       <SettingsRow
@@ -118,9 +147,63 @@ function WebSearchForm({ saved }: { readonly saved: WebSearchSettings }) {
         </Select>}
       />
       <SettingsRow
+        label="Category"
+        hint="Auto searches recent news when a message asks for news or today’s events, and the general web otherwise."
+        control={<Select
+          items={categoryOptions}
+          value={saved.category}
+          disabled={busy}
+          onValueChange={(next) => {
+            const chosen = categoryOptions.find((option) => option.value === next)
+            if (chosen !== undefined && chosen.value !== saved.category) commit({ category: chosen.value })
+          }}
+        >
+          <SelectTrigger aria-label="Category" className="w-32 text-[13px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {categoryOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>}
+      />
+      <SettingsRow
+        label="Language"
+        hint="The language SearXNG searches in and pages are asked for."
+        control={<Select
+          items={languageOptions(saved.language)}
+          value={saved.language}
+          disabled={busy}
+          onValueChange={(next) => {
+            const chosen = languageOptions(saved.language).find((option) => option.value === next)
+            if (chosen !== undefined && chosen.value !== saved.language) commit({ language: chosen.value })
+          }}
+        >
+          <SelectTrigger aria-label="Language" className="w-40 text-[13px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {languageOptions(saved.language).map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>}
+      />
+      <SettingsRow
+        label="Read result pages"
+        hint="Reads the text of the first results so the model sees their content, not only a snippet. Only public web addresses are read."
+        control={<Select
+          items={readPageOptions}
+          value={String(saved.readPages)}
+          disabled={busy}
+          onValueChange={(next) => {
+            const parsed = Number(next)
+            if (Number.isInteger(parsed) && parsed >= 0 && parsed <= WEB_SEARCH_MAX_READ_PAGES && parsed !== saved.readPages) commit({ readPages: parsed })
+          }}
+        >
+          <SelectTrigger aria-label="Read result pages" className="w-44 text-[13px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {readPageOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>}
+      />
+      <SettingsRow
         label="Test the instance"
         hint={testResult !== undefined
-          ? `SearXNG answered with ${testResult === 1 ? "1 result" : `${testResult} results`}.`
+          ? `SearXNG answered with ${testResult.results === 1 ? "1 result" : `${testResult.results} results`}${saved.readPages > 0 ? `; ${testResult.pagesRead} ${testResult.pagesRead === 1 ? "page" : "pages"} read` : ""}.`
           : "Runs one search with the address above, saved or not."}
         alert={tested && testError !== undefined ? <ErrorNotice title="The test search failed" description={testError} /> : undefined}
         control={<Button

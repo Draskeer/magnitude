@@ -72,6 +72,13 @@ export interface BuildRequestContext {
   readonly webSearch?: string | undefined
 }
 
+/** A day on this machine's calendar, as `YYYY-MM-DD`: the day the user is asking on. */
+export const localDate = (millis: number): string => {
+  const day = new Date(millis)
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`
+}
+
 /**
  * A web search's outcome as the model reads it: numbered results to answer from and cite, or why the
  * search failed. A search that did not run adds nothing.
@@ -81,19 +88,25 @@ export const webSearchNote = (outcome: WebSearchOutcome, date: string): string |
     case "Disabled":
       return undefined
     case "Failed":
-      return `[Web search for "${outcome.query}" failed: ${outcome.message}]\n` +
+      return `[Today is ${date}. Web search for "${outcome.query}" failed: ${outcome.message}]\n` +
         "[Answer from what you already know, and tell the user the web search did not work.]"
     case "Found":
       if (outcome.results.length === 0) {
-        return `[Web search for "${outcome.query}" on ${date} found no results.]\n` +
+        return `[Today is ${date}. Web search for "${outcome.query}" found no results.]\n` +
           "[Answer from what you already know, and tell the user the web search found nothing.]"
       }
       return [
-        `[Web search results for "${outcome.query}", retrieved ${date}]`,
+        `[Today is ${date}. Web search results for "${outcome.query}":]`,
         ...outcome.results.map((result, index) =>
-          [`[${index + 1}] ${result.title}`, `URL: ${result.url}`, ...(result.snippet.length > 0 ? [result.snippet] : [])].join("\n")
+          [
+            `[${index + 1}] ${result.title}`,
+            `URL: ${result.url}`,
+            ...(result.page !== undefined
+              ? [`Page content:\n${result.page}`]
+              : result.snippet.length > 0 ? [`Snippet: ${result.snippet}`] : []),
+          ].join("\n")
         ),
-        "[End of web search results. Use them to answer the message below when they are relevant, cite the ones you use as [n] with their URL, and say so if they don't answer it.]",
+        "[End of web search results. Answer the message below from these results: give the concrete facts they contain (titles, figures, dates, listings), cite each one you use as [n] with its URL, and say plainly what the results do not answer instead of guessing.]",
       ].join("\n\n")
   }
 }

@@ -150,6 +150,17 @@ export const webSearchUrlProblem = (value: string): string | undefined => {
 }
 
 export const WEB_SEARCH_MAX_RESULTS = 10
+export const WEB_SEARCH_MAX_READ_PAGES = 5
+
+/**
+ * Which SearXNG category a search uses: news, limited to recent articles, when the message asks for
+ * news or today's events (`auto`), always the general web, or always news.
+ */
+export const WebSearchCategory = Schema.Literal("auto", "general", "news")
+export type WebSearchCategory = typeof WebSearchCategory.Type
+
+/** A SearXNG search language: a language code such as `fr` or `fr-FR`, `all`, or `auto`. */
+export const WebSearchLanguage = Schema.String.pipe(Schema.pattern(/^(all|auto|[a-z]{2,3}(-[A-Za-z]{2,4})?)$/))
 
 /** The SearXNG instance Chat searches the web with, when a chat asks for it. */
 export const WebSearchSettings = Schema.Struct({
@@ -159,6 +170,11 @@ export const WebSearchSettings = Schema.Struct({
     Schema.filter((value) => webSearchUrlProblem(value) ?? true),
   ),
   maxResults: Schema.Int.pipe(Schema.between(1, WEB_SEARCH_MAX_RESULTS)),
+  // Settings saved before these existed take their defaults.
+  category: Schema.optionalWith(WebSearchCategory, { default: () => "auto" as const }),
+  language: Schema.optionalWith(WebSearchLanguage, { default: () => "fr" }),
+  /** How many of the first results have their page read, so the model sees their text and not only a snippet. */
+  readPages: Schema.optionalWith(Schema.Int.pipe(Schema.between(0, WEB_SEARCH_MAX_READ_PAGES)), { default: () => 3 }),
 })
 export type WebSearchSettings = typeof WebSearchSettings.Type
 
@@ -166,10 +182,13 @@ export const DEFAULT_WEB_SEARCH_SETTINGS: WebSearchSettings = {
   enabled: false,
   url: "http://127.0.0.1:8888",
   maxResults: 5,
+  category: "auto",
+  language: "fr",
+  readPages: 3,
 }
 
-/** A test search answered: how many results the instance returned. */
-export const WebSearchTestResult = Schema.Struct({ results: Schema.NonNegativeInt })
+/** A test search answered: how many results the instance returned, and how many of their pages were read. */
+export const WebSearchTestResult = Schema.Struct({ results: Schema.NonNegativeInt, pagesRead: Schema.NonNegativeInt })
 export type WebSearchTestResult = typeof WebSearchTestResult.Type
 
 export class ServerSettingsFailed extends Schema.TaggedError<ServerSettingsFailed>()("ServerSettingsFailed", {

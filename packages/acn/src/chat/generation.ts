@@ -19,7 +19,7 @@ import { ServingUsage, ServingUsageRecord } from "../serving-usage"
 import { ChatAttachmentReader, ChatEngine, ResponseActivity, storageFailed } from "./engine"
 import { Transcript } from "./folds"
 import { ChatInference, requestRejected } from "./inference"
-import { buildRequest, historyAttachmentIds, historyHasImages, webSearchNote } from "./request"
+import { buildRequest, historyAttachmentIds, historyHasImages, localDate, webSearchNote } from "./request"
 import { WebSearch } from "../web-search"
 
 // Runs each started response: builds its request, streams it, and records what the stream shows.
@@ -262,7 +262,7 @@ export const Generation = ChatEngine.Worker.define({
                 responseId,
                 phase: { phase: { _tag: "searching" }, progress: Option.none() },
               })).pipe(Effect.catchAll(outputNotRecorded))
-              return webSearchNote(yield* searcher.value.search(asked.value.text), DateTime.formatIsoDateUtc(started.time))
+              return webSearchNote(yield* searcher.value.search(asked.value.text), localDate(DateTime.toEpochMillis(started.time)))
             })
           : undefined
         const request = yield* buildRequest(history, started, { attachments, vision, webSearch }).pipe(Effect.mapError(() => requestRejected))
