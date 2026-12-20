@@ -175,6 +175,11 @@ export const WebSearchSettings = Schema.Struct({
   language: Schema.optionalWith(WebSearchLanguage, { default: () => "fr" }),
   /** How many of the first results have their page read, so the model sees their text and not only a snippet. */
   readPages: Schema.optionalWith(Schema.Int.pipe(Schema.between(0, WEB_SEARCH_MAX_READ_PAGES)), { default: () => 3 }),
+  /**
+   * Whether pages behind a known consent wall (YouTube, Google) are read by sending that site's fixed
+   * « reject optional cookies » consent cookie, and only to that site.
+   */
+  acceptConsent: Schema.optionalWith(Schema.Boolean, { default: () => true }),
 })
 export type WebSearchSettings = typeof WebSearchSettings.Type
 
@@ -185,6 +190,7 @@ export const DEFAULT_WEB_SEARCH_SETTINGS: WebSearchSettings = {
   category: "auto",
   language: "fr",
   readPages: 3,
+  acceptConsent: true,
 }
 
 /** A test search answered: how many results the instance returned, and how many of their pages were read. */

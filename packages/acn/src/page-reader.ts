@@ -1,16 +1,20 @@
-import { Effect, Option } from "effect"
+import { Data, Effect } from "effect"
 import { lookup as dnsLookup, type LookupAddress } from "node:dns"
 import { request as httpRequest, type IncomingMessage } from "node:http"
 import { request as httpsRequest } from "node:https"
 import { isIP } from "node:net"
+import { channelId, channelName, channelVideos, embeddedJson, feedVideos, videoListText, watchPageText } from "./youtube-page"
 
 // Reads the readable text of a public web page for Chat's web search. Only public http(s) servers are
 // ever contacted: every address a host name resolves to is checked at connection time, so neither a
-// private address in DNS nor a redirect to one reaches this machine's network. No cookies or
-// credentials are sent, and nothing about the page or its address is logged.
+// private address in DNS nor a redirect to one reaches this machine's network. No cookie of the user's
+// or any received cookie is ever sent, only the fixed consent cookies of `CONSENT_COOKIES` to their own
+// hosts when allowed, and nothing about the page or its address is logged.
 
 export const PAGE_TIMEOUT_MS = 5_000
 export const MAX_PAGE_BYTES = 200 * 1024
+/** YouTube pages embed their data after over a megabyte of markup. */
+export const MAX_YOUTUBE_PAGE_BYTES = 3 * 1024 * 1024
 export const MAX_PAGE_TEXT_CHARS = 1_500
 const MAX_REDIRECTS = 3
 
@@ -97,6 +101,9 @@ export const pageUrlProblem = (url: URL): string | undefined => {
 
 class PageRefused extends Error {}
 
+/** A page that could not be fetched at all, and why, in words for the model. */
+class PageUnreachable extends Data.TaggedError("PageUnreachable")<{ readonly reason: string }> {}
+
 /** Resolves a host name and refuses it unless every address it resolves to is public. */
 const publicLookup = (
   hostname: string,
@@ -130,35 +137,78 @@ interface Fetched {
   readonly body: Uint8Array
 }
 
-/** One GET to a public address, reading at most `MAX_PAGE_BYTES` of a text body. */
-const getOnce = (url: URL, language: string, signal: AbortSignal): Promise<Fetched> =>
+/**
+ * Consent cookies that let a page be read past a consent wall served instead of the page. Each is
+ * sent only to the hosts of its own domains, never to any other host, a redirect's included, and
+ * records the choice that declines optional cookies wherever the site offers it.
+ *
+ * - `SOCS=CAI` on YouTube and Google: the « Reject all » choice of consent.youtube.com and
+ *   consent.google.com, which otherwise answer every request from the EU with a redirect to their
+ *   consent page. Checked against www.youtube.com, www.google.com and www.google.fr.
+ *
+ * Most other sites show their consent banner over a page whose content is already in the HTML, so
+ * they need nothing; sites that refuse automated readers altogether (HTTP 403) stay unread.
+ */
+export const CONSENT_COOKIES: ReadonlyArray<{ readonly domains: ReadonlyArray<string>; readonly cookie: string }> = [
+  { domains: ["youtube.com", "google.com", "google.fr"], cookie: "SOCS=CAI" },
+]
+
+/** The consent cookie for a host, if one of `CONSENT_COOKIES` covers it: its domain or a subdomain of it. */
+export const consentCookieFor = (hostname: string): string | undefined => {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return CONSENT_COOKIES.find(({ domains }) => domains.some((domain) => host === domain || host.endsWith(`.${domain}`)))?.cookie
+}
+
+const isYouTube = (hostname: string) => /(^|\.)youtube\.com\.?$/i.test(hostname)
+
+/** How much of a page is read: YouTube pages carry their data at the end of a page of over a megabyte. */
+const maxBytesFor = (url: URL) => (isYouTube(url.hostname) ? MAX_YOUTUBE_PAGE_BYTES : MAX_PAGE_BYTES)
+
+/** A current desktop browser's, so sites serve their ordinary page. */
+const BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+export interface ReadOptions {
+  readonly language: string
+  /** Whether `CONSENT_COOKIES` are sent to the hosts they cover. */
+  readonly acceptConsent: boolean
+  /** How much readable text is kept. */
+  readonly maxChars?: number
+}
+
+/** One GET to a public address, reading at most the host's byte limit of a text body. */
+const getOnce = (url: URL, options: ReadOptions, signal: AbortSignal): Promise<Fetched> =>
   new Promise((resolve, reject) => {
     const send = url.protocol === "https:" ? httpsRequest : httpRequest
+    const maxBytes = maxBytesFor(url)
+    // No cookie of the user's is ever sent, nor one this or any earlier response set: only a consent
+    // cookie computed for this very host.
+    const cookie = options.acceptConsent ? consentCookieFor(url.hostname) : undefined
     const req = send(url, {
       method: "GET",
       agent: false,
       lookup: publicLookup as never,
       signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; MagnitudeChat/1.0; +https://magnitude.dev)",
-        Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
-        "Accept-Language": language === "all" || language === "auto" ? "*" : `${language},*;q=0.5`,
+        "User-Agent": BROWSER_USER_AGENT,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.1",
+        "Accept-Language": options.language === "all" || options.language === "auto" ? "*" : `${options.language},*;q=0.5`,
+        ...(cookie === undefined ? {} : { Cookie: cookie }),
       },
     }, (res: IncomingMessage) => {
       const status = res.statusCode ?? 0
       const contentType = String(res.headers["content-type"] ?? "")
       const location = typeof res.headers.location === "string" ? res.headers.location : undefined
-      if (status < 200 || status >= 300 || !/text\/html|application\/xhtml\+xml|text\/plain/i.test(contentType)) {
+      if (status < 200 || status >= 300 || !/text\/html|application\/xhtml\+xml|text\/plain|text\/xml|application\/(?:atom\+|rss\+)?xml/i.test(contentType)) {
         res.destroy()
         return resolve({ status, location, contentType, body: new Uint8Array() })
       }
       const chunks: Array<Buffer> = []
       let size = 0
       res.on("data", (chunk: Buffer) => {
-        const room = MAX_PAGE_BYTES - size
+        const room = maxBytes - size
         chunks.push(room < chunk.length ? chunk.subarray(0, room) : chunk)
         size += Math.min(room, chunk.length)
-        if (size >= MAX_PAGE_BYTES) {
+        if (size >= maxBytes) {
           res.destroy()
           resolve({ status, location, contentType, body: Buffer.concat(chunks) })
         }
@@ -207,42 +257,115 @@ export const htmlToText = (html: string, max = MAX_PAGE_TEXT_CHARS): string => {
     .filter((line) => line.length >= 40 || (line.length >= 20 && /[.!?:]$/.test(line)))
     // Script left in the markup (templating, inline handlers) is not prose.
     .filter((line) => (line.match(/[{}();=$<>]/g)?.length ?? 0) <= line.length * 0.03)
+    .filter((line) => !/\burl\(|@font-face|@media|function\s*\(|=>/.test(line))
   const joined = lines.join("\n")
   return joined.length <= max ? joined : `${joined.slice(0, max - 1).trimEnd()}…`
 }
 
+/** A page as read: its readable text, or why it could not be read, in words for the model. */
+export type PageRead =
+  | { readonly _tag: "Read"; readonly text: string }
+  | { readonly _tag: "Unread"; readonly reason: string }
+
+const unread = (reason: string): PageRead => ({ _tag: "Unread", reason })
+
+/** A response that ends the redirects: the address it came from and what it sent. */
+type Landed = { readonly url: URL; readonly fetched: Fetched }
+
+/** Follows up to `MAX_REDIRECTS` redirects, checking every address before it is contacted. */
+const follow = async (start: URL, options: ReadOptions, signal: AbortSignal): Promise<Landed | PageRead> => {
+  let url = start
+  for (let redirects = 0; ; redirects += 1) {
+    if (pageUrlProblem(url) !== undefined) {
+      return unread(redirects === 0 ? "its address is not a public web address" : "it redirected to an address that is not a public web address")
+    }
+    const fetched = await getOnce(url, options, signal)
+    if (fetched.status >= 300 && fetched.status < 400 && fetched.location !== undefined) {
+      if (redirects >= MAX_REDIRECTS) return unread("it redirected too many times")
+      url = new URL(fetched.location, url)
+      continue
+    }
+    return { url, fetched }
+  }
+}
+
+const YOUTUBE_CHANNEL = /^\/(?:@[^/]+|channel\/UC[\w-]{22}|c\/[^/]+|user\/[^/]+)(?:\/(?:videos|featured|streams|shorts))?\/?$/
+
+/** A YouTube channel's videos: from the page's embedded data, else from the channel's RSS feed. */
+const youtubeChannel = async (html: string, options: ReadOptions, max: number, signal: AbortSignal): Promise<PageRead> => {
+  const data = embeddedJson(html, "ytInitialData")
+  const name = channelName(data)
+  const heading = `YouTube channel${name === undefined ? "" : ` « ${name} »`}: its videos, newest first`
+  const videos = channelVideos(data)
+  if (videos.length > 0) return { _tag: "Read", text: videoListText(heading, videos, max) }
+  const id = channelId(html)
+  if (id === undefined) return unread("YouTube did not include the channel's videos in its page")
+  const feed = await follow(new URL(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`), options, signal)
+  if (!("fetched" in feed)) return feed
+  const listed = feedVideos(decode(feed.fetched.body, feed.fetched.contentType))
+  return listed.length > 0
+    ? { _tag: "Read", text: videoListText(heading, listed, max) }
+    : unread("neither the channel page nor its RSS feed listed videos")
+}
+
 /**
- * The readable text of a public page, or none when it can't be read: a refused or unreachable address,
- * too many redirects, a page that isn't text, or one that takes longer than `PAGE_TIMEOUT_MS`.
+ * The readable text of a public page, or why it can't be read: a refused or unreachable address, too
+ * many redirects, a consent or bot wall, a page that isn't text, or one that takes longer than the
+ * timeout. YouTube channel and video pages are read from the data they embed.
  */
-export const readPage = (address: string, language: string): Effect.Effect<Option.Option<string>> =>
-  Effect.tryPromise({
-    try: async (signal) => {
+export const readPage = (
+  address: string,
+  options: ReadOptions & { readonly timeoutMs?: number },
+): Effect.Effect<PageRead> => {
+  const max = options.maxChars ?? MAX_PAGE_TEXT_CHARS
+  const timeoutMs = options.timeoutMs ?? PAGE_TIMEOUT_MS
+  return Effect.tryPromise({
+    try: async (signal): Promise<PageRead> => {
       const controller = new AbortController()
       const abort = () => controller.abort()
       signal.addEventListener("abort", abort)
-      const timer = setTimeout(abort, PAGE_TIMEOUT_MS)
+      const timer = setTimeout(abort, timeoutMs)
       try {
-        let url = new URL(address)
-        for (let redirects = 0; ; redirects += 1) {
-          if (pageUrlProblem(url) !== undefined) return Option.none<string>()
-          const fetched = await getOnce(url, language, controller.signal)
-          if (fetched.status >= 300 && fetched.status < 400 && fetched.location !== undefined) {
-            if (redirects >= MAX_REDIRECTS) return Option.none<string>()
-            url = new URL(fetched.location, url)
-            continue
-          }
-          if (fetched.status < 200 || fetched.status >= 300 || fetched.body.length === 0) return Option.none<string>()
-          const raw = decode(fetched.body, fetched.contentType)
-          const text = /text\/plain/i.test(fetched.contentType)
-            ? raw.replace(/\s+/g, " ").trim().slice(0, MAX_PAGE_TEXT_CHARS)
-            : htmlToText(raw)
-          return text.length > 0 ? Option.some(text) : Option.none<string>()
+        let start: URL
+        try {
+          start = new URL(address)
+        } catch {
+          return unread("its address is not a valid web address")
         }
+        const landed = await follow(start, options, controller.signal)
+        if (!("fetched" in landed)) return landed
+        const { url, fetched } = landed
+        if (/^consent\./i.test(url.hostname)) return unread("the site answered with its cookie consent page instead of the page")
+        if (fetched.status === 401 || fetched.status === 403 || fetched.status === 429) {
+          return unread(`the site refused automated reading (HTTP ${fetched.status})`)
+        }
+        if (fetched.status < 200 || fetched.status >= 300) return unread(`the site answered with HTTP ${fetched.status}`)
+        if (fetched.body.length === 0) return unread("the page is not a text or web page")
+        const raw = decode(fetched.body, fetched.contentType)
+        if (isYouTube(url.hostname)) {
+          if (YOUTUBE_CHANNEL.test(url.pathname)) return await youtubeChannel(raw, options, max, controller.signal)
+          if (url.pathname === "/watch") {
+            const video = watchPageText(embeddedJson(raw, "ytInitialPlayerResponse"), max)
+            return video === undefined ? unread("YouTube did not include the video's details in its page") : { _tag: "Read", text: video }
+          }
+        }
+        const text = /text\/plain/i.test(fetched.contentType)
+          ? raw.replace(/\s+/g, " ").trim().slice(0, max)
+          : htmlToText(raw, max)
+        return text.length > 0
+          ? { _tag: "Read", text }
+          : unread("the page has no readable text in its HTML (it may be built by JavaScript in the browser)")
       } finally {
         clearTimeout(timer)
         signal.removeEventListener("abort", abort)
       }
     },
-    catch: () => undefined,
-  }).pipe(Effect.orElseSucceed(() => Option.none<string>()))
+    catch: (error) => new PageUnreachable({
+      reason: error instanceof PageRefused || (error instanceof Error && "code" in error && error.code === "EREFUSED")
+        ? "its host name leads to an address that is not public"
+        : error instanceof Error && error.name === "AbortError"
+          ? `it did not answer within ${Math.round(timeoutMs / 1000)} seconds`
+          : "the site could not be reached",
+    }),
+  }).pipe(Effect.catchAll((failure) => Effect.succeed(unread(failure.reason))))
+}

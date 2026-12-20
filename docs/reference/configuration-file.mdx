@@ -44,7 +44,7 @@ Magnitude reads `~/.magnitude/config.json`, or `%USERPROFILE%\.magnitude\config.
 | `providers` | OpenAI-compatible endpoints to expose alongside local models. Run `magnitude docs custom-endpoints` for the schema. | Immediately |
 | `models` | Model folders, models added from Hugging Face, hidden models and chosen drafters. Managed by **Models**, **Settings → Storage** and `magnitude models`; edit it with those rather than by hand. | Immediately |
 | `chatModelDefaults` | Each model's **Chat** defaults, from **Settings → Chat**. | Next message |
-| `webSearch` | The SearXNG instance **Chat** searches the web with: `{"enabled": true, "url": "http://127.0.0.1:8888", "maxResults": 5, "category": "auto", "language": "fr", "readPages": 3}`. `url` is an `http(s)` address without credentials, query or fragment; the instance must allow `json` in `search.formats`. `maxResults` is `1`–`10`. `category` is `auto` (news from the last day or week when a message asks for news), `general` or `news`. `language` is a SearXNG language code, `all` or `auto`. `readPages` (`0`–`5`) is how many of the first results have their public page read for the model; `0` keeps snippets only. Absent or unreadable means off. Managed by **Settings → Web search**. | Next message |
+| `webSearch` | The SearXNG instance **Chat** searches the web with: `{"enabled": true, "url": "http://127.0.0.1:8888", "maxResults": 5, "category": "auto", "language": "fr", "readPages": 3, "acceptConsent": true}`. `url` is an `http(s)` address without credentials, query or fragment; the instance must allow `json` in `search.formats`. `maxResults` is `1`–`10`. `category` is `auto` (news from the last day or week when a message asks for news), `general` or `news`. `language` is a SearXNG language code, `all` or `auto`. `readPages` (`0`–`5`) is how many of the first results have their public page read for the model; `0` keeps snippets only. Links (up to 3) in a message sent with web search are read directly too, and the message is searched as well only when it asks about more than them. `acceptConsent` (default `true`) sends YouTube and Google their « Reject all » consent cookie `SOCS=CAI`, and only to their own hosts, so pages they would otherwise replace with a consent page can be read; see [Web search pages](#web-search-pages). Absent or unreadable means off. Managed by **Settings → Web search**. | Next message |
 | `pinnedVersion` | The version updates stay on. Set by `magnitude update pin` and `magnitude update install <version>`; `magnitude update unpin` removes it. | Immediately |
 | `onboarding` | `Completed` once first-run setup is done. Absent shows setup again. | Next app start |
 
@@ -61,3 +61,20 @@ Invalid values are ignored and logged. A relative `modelsDirectory` or a `networ
 | `logs/` | Service and inference logs. |
 
 Do not delete the whole directory to fix one problem. Removing the app and removing model data are separate actions.
+
+## Web search pages
+
+When **Chat** searches the web, Magnitude reads the pages of the links in your message and of the first results itself, as a browser would, with these limits:
+
+- Only public `http`/`https` addresses are read. An address on this computer or your local network (loopback, private, link-local or reserved ranges, IPv4 or IPv6) is refused, also when a host name resolves to one or a redirect leads to one; at most 3 redirects are followed, each one checked.
+- Each page is given 5 seconds (8 for a link in your message) and 200 KB (3 MB for YouTube, whose pages carry their data at the end). Its readable text is kept, without scripts, styles, menus or forms.
+- No cookie of yours, no sign-in and no cookie a site sets is ever sent. The only cookies sent are the fixed consent cookies below, to their own sites only, while **Accept cookie consent when reading pages** is on.
+- Nothing about the pages or your messages is logged.
+
+| Sites | Cookie sent | What it does |
+| --- | --- | --- |
+| `youtube.com`, `google.com`, `google.fr` and their subdomains | `SOCS=CAI` | Records « Reject all » on their consent page, which they otherwise show from the EU instead of the page. |
+
+There is no way to get past every site's consent banner. Most sites show their banner over a page whose text is already there, so they are read anyway. A site that hides its content until you consent, other than those above, stays unread, as does a site that refuses automated readers (HTTP 403, such as Leboncoin) or that builds its page with JavaScript in the browser. The model is told when a page could not be read, and why.
+
+YouTube channel pages (`/@name/videos`) are read as the list of their videos (title, length, views, age and address), from the channel's RSS feed when the page doesn't list them; a video page is read as its title, channel, length, views and description.

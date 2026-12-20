@@ -9,7 +9,7 @@ import {
 } from "@magnitudedev/acn-protocol"
 import { GlobalStorage, MagnitudeConfigSchema, makeConfigStorage, readStructuredFile } from "@magnitudedev/storage"
 import { AcnChanges } from "./changes"
-import { readPage } from "./page-reader"
+import { MAX_PAGE_TEXT_CHARS, readPage, type PageRead } from "./page-reader"
 
 // Web search for Chat through a SearXNG instance the user runs. The instance, and whether Chat may use
 // it, are saved in config.json; a chat asks for a search per response, and the response's request then
@@ -24,11 +24,26 @@ export interface WebSearchResult {
   readonly page: string | undefined
 }
 
-/** What a search for a response found: nothing asked of a disabled instance, its results, or why it failed. */
+/** A link from the message, read directly: its text, or why it could not be read. */
+export interface WebSearchLink {
+  readonly url: string
+  readonly read: PageRead
+}
+
+/**
+ * What a response's search found: nothing asked (web search disabled, or nothing to search), or the
+ * links of the message as read and the search's results, or why the search failed.
+ */
 export type WebSearchOutcome =
   | { readonly _tag: "Disabled" }
-  | { readonly _tag: "Found"; readonly query: string; readonly results: ReadonlyArray<WebSearchResult> }
-  | { readonly _tag: "Failed"; readonly query: string; readonly message: string }
+  | {
+      readonly _tag: "Found"
+      readonly links: ReadonlyArray<WebSearchLink>
+      /** Absent when the message is about its links only and no search ran. */
+      readonly query: string | undefined
+      readonly results: ReadonlyArray<WebSearchResult>
+    }
+  | { readonly _tag: "Failed"; readonly links: ReadonlyArray<WebSearchLink>; readonly query: string; readonly message: string }
 
 export interface WebSearchApi {
   readonly settings: Effect.Effect<WebSearchSettings, ServerSettingsFailed>
@@ -74,7 +89,9 @@ const REQUEST_WORDS = words([
   "(?:tu|vous) (?:peux|pourrais|pouvez|pourriez|veux|voudrais)(?: bien)?", "(?:peux|pourrais|pouvez|pourriez)[- ](?:tu|vous)(?: bien)?",
   "s['’]il (?:te|vous) pla[iî]t", "stp", "svp", "merci(?: beaucoup| d['’]avance)?",
   "j['’]aimerais(?: bien)?(?: savoir)?", "je (?:voudrais|veux|souhaite)(?: savoir)?", "j['’]ai besoin (?:de|d['’])",
-  "aide[- ]moi (?:à|a)", "fais(?: une)? recherches?(?: sur)?", "rechercher", "sur (?:le web|internet)",
+  "aide[- ]moi (?:à|a)", "fai[st](?: une)? recherches?(?: sur)?", "rechercher", "sur (?:le web|internet)",
+  "(?:liste|lister|ouvre|ouvrir)(?:[- ](?:moi|nous))?", "(?:résume|explique|analyse|lis)[- ](?:moi|nous)", "résumer|expliquer|analyser",
+  "(?:sur|dans|de|à|a) (?:ce|cette|cet|le|la) (?:lien|page|url|site|adresse)", "(?:ce|cette) (?:lien|page|url)", "voici", "nan|mais|toi|alors|ok|et",
   "(?:regarde|regarder|cherche|chercher|trouve|trouver|dis|dire|donne|donner|montre|montrer|fais|faire)(?:[- ](?:moi|nous))?",
   "quel(?:le)?s? (?:sont|est)", "quoi",
   "can you", "could you", "would you", "please", "search(?: for)?", "look(?: up| for)?", "find(?: me)?",
@@ -102,12 +119,10 @@ const NEWS_ONLY_WORDS = words(
 const NEWS_WITHOUT_SUBJECT: Readonly<Record<string, string>> = { fr: "France", en: "world" }
 
 /**
- * The query sent for a message: its subject, without the way it was asked, the punctuation or, for a
- * news search, the words that only say it wants news. A message that is nothing but its request is sent
- * as written.
+ * The subject of a message: what is left without the way it was asked, the punctuation or, for a news
+ * search, the words that only say it wants news. It may be nothing.
  */
-export const webSearchQuery = (text: string, news = false, language = "fr"): Option.Option<string> => {
-  const original = clean(text.replace(/[?!¿¡«»"“”()[\]{}…;,]/g, " "), MAX_QUERY_CHARS)
+const subjectOf = (text: string, news: boolean): string => {
   let query = text.replace(REQUEST_WORDS, " ")
   if (news) query = query.replace(NEWS_ONLY_WORDS, " ")
   query = query.replace(/[?!¿¡«»"“”()[\]{}…;:,]/g, " ").replace(/(?<![\p{L}\p{N}])[.'’-]+|[.'’-]+(?![\p{L}\p{N}])/gu, " ")
@@ -123,6 +138,13 @@ export const webSearchQuery = (text: string, news = false, language = "fr"): Opt
   }
   // Nothing but articles and prepositions is no subject.
   if (/^(?:(?:le|la|les|l['’]|the|du|de|des|d['’]|un|une|a|an|of)(?:\s+|$))+$/iu.test(query)) query = ""
+  return query
+}
+
+/** The query sent for a message: its subject, else the main news for a news search, else the message as written. */
+export const webSearchQuery = (text: string, news = false, language = "fr"): Option.Option<string> => {
+  const query = subjectOf(text, news)
+  const original = clean(text.replace(/[?!¿¡«»"“”()[\]{}…;,]/g, " "), MAX_QUERY_CHARS)
   const subjectless = news ? NEWS_WITHOUT_SUBJECT[language.slice(0, 2)] : undefined
   const chosen = query.length > 0 ? query : subjectless ?? original
   return Option.liftPredicate(chosen, (value) => value.length > 0)
@@ -148,6 +170,47 @@ export const webSearchPlan = (
     (query): WebSearchPlan => ({ query, category: news ? "news" : "general", timeRange }),
   )
 }
+
+const MAX_LINKS = 3
+/** How much of a link the user gave is kept: more than a search result's, since it is the page asked about. */
+export const MAX_LINK_TEXT_CHARS = 4 * MAX_PAGE_TEXT_CHARS
+const LINK_TIMEOUT_MS = 8_000
+
+const LINK = /\bhttps?:\/\/[^\s<>"'`]+/gi
+
+/** The http(s) links in a message, without the punctuation that ends a sentence around them, at most 3. */
+export const messageLinks = (text: string): ReadonlyArray<string> => {
+  const links: Array<string> = []
+  for (const [match] of text.matchAll(LINK)) {
+    let link = match.replace(/[.,;:!?»”’]+$/u, "")
+    // A closing parenthesis or bracket belongs to the link only when it opens one too.
+    while (/[)\]]$/.test(link) && (link.match(/[([]/g)?.length ?? 0) < (link.match(/[)\]]/g)?.length ?? 0)) link = link.slice(0, -1)
+    try {
+      const normalized = new URL(link).href
+      if (!links.includes(normalized)) links.push(normalized)
+    } catch {
+      // Not an address after all.
+    }
+    if (links.length >= MAX_LINKS) break
+  }
+  return links
+}
+
+/** A message without its links. */
+export const withoutLinks = (text: string) => text.replace(LINK, " ")
+
+const STOP_WORDS = new Set([
+  "les", "des", "une", "sur", "dans", "pour", "avec", "par", "que", "qui", "quoi", "est", "sont", "son", "ses", "leur", "leurs",
+  "cette", "ces", "tout", "tous", "the", "and", "for", "with", "this", "that", "from", "about", "all", "its", "are",
+])
+
+/**
+ * Whether a message asks about more than its links: what is left once the way it asks is removed holds
+ * at least three words that carry meaning (« les vidéos » is about the link; « compare avec les prix
+ * des concurrents en 2026 » asks for a search too).
+ */
+export const asksBeyondLinks = (text: string): boolean =>
+  subjectOf(text, false).split(/\s+/).filter((word) => word.length >= 3 && !STOP_WORDS.has(word.toLowerCase())).length >= 3
 
 /** The instance's search endpoint for a query; the instance address may carry a path, such as `/searx`. */
 export const searchEndpoint = (instance: string) => `${instance.replace(/\/+$/, "")}/search`
@@ -238,6 +301,8 @@ export const WebSearchLive = Layer.effect(
         })
       )
 
+    const reading = (instance: WebSearchSettings) => ({ language: instance.language, acceptConsent: instance.acceptConsent })
+
     // A news search that finds nothing recent searches the general web instead. The first pages are
     // then read side by side; a page that can't be read keeps its snippet.
     const run = (instance: WebSearchSettings, plan: WebSearchPlan) =>
@@ -249,11 +314,22 @@ export const WebSearchLive = Layer.effect(
         return yield* Effect.forEach(
           results,
           (result, index) => index < instance.readPages
-            ? Effect.map(readPage(result.url, instance.language), (page) => ({ ...result, page: Option.getOrUndefined(page) }))
+            ? Effect.map(readPage(result.url, reading(instance)), (page) => ({ ...result, page: page._tag === "Read" ? page.text : undefined }))
             : Effect.succeed(result),
           { concurrency: "unbounded" }
         )
       })
+
+    // A link the user gave is the page they ask about: it is read with more time and room than a result.
+    const readLinks = (instance: WebSearchSettings, links: ReadonlyArray<string>) =>
+      Effect.forEach(
+        links,
+        (url) => Effect.map(
+          readPage(url, { ...reading(instance), maxChars: MAX_LINK_TEXT_CHARS, timeoutMs: LINK_TIMEOUT_MS }),
+          (read): WebSearchLink => ({ url, read }),
+        ),
+        { concurrency: "unbounded" }
+      )
 
     return WebSearch.of({
       settings,
@@ -273,12 +349,24 @@ export const WebSearchLive = Layer.effect(
       search: (text) =>
         Effect.gen(function* () {
           const saved = yield* settings.pipe(Effect.orElseSucceed(() => DEFAULT_WEB_SEARCH_SETTINGS))
-          const plan = webSearchPlan(text, saved)
-          if (!saved.enabled || Option.isNone(plan)) return { _tag: "Disabled" } as const
-          return yield* run(saved, plan.value).pipe(
-            Effect.map((results): WebSearchOutcome => ({ _tag: "Found", query: plan.value.query, results })),
-            Effect.catchAll((failure) => Effect.succeed<WebSearchOutcome>({ _tag: "Failed", query: plan.value.query, message: failure.message }))
-          )
+          if (!saved.enabled) return { _tag: "Disabled" } as const
+          // The links in the message are read directly. The rest of the message is searched only when
+          // it asks about more than the links themselves.
+          const links = messageLinks(text)
+          const rest = withoutLinks(text)
+          const plan = links.length === 0 || asksBeyondLinks(rest) ? webSearchPlan(rest, saved) : Option.none()
+          if (links.length === 0 && Option.isNone(plan)) return { _tag: "Disabled" } as const
+          const [read, searched] = yield* Effect.all([
+            readLinks(saved, links),
+            Option.match(plan, {
+              onNone: () => Effect.succeed(undefined),
+              onSome: (planned) => Effect.either(run(saved, planned)),
+            }),
+          ], { concurrency: "unbounded" })
+          if (searched === undefined || Option.isNone(plan)) return { _tag: "Found", links: read, query: undefined, results: [] } satisfies WebSearchOutcome
+          return searched._tag === "Right"
+            ? { _tag: "Found", links: read, query: plan.value.query, results: searched.right } satisfies WebSearchOutcome
+            : { _tag: "Failed", links: read, query: plan.value.query, message: searched.left.message } satisfies WebSearchOutcome
         }),
     })
   })

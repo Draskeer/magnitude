@@ -104,7 +104,7 @@ function WebSearchForm({ saved }: { readonly saved: WebSearchSettings }) {
     <SettingsGroup>
       <SettingsRow
         label="Web search in Chat"
-        hint={<>Lets Chat search the web through your SearXNG instance. Turn it on for a chat with the <GlobeIcon aria-label="globe" className="inline size-3.5 align-[-2px]" /> button beside the message box.</>}
+        hint={<>Lets Chat search the web through your SearXNG instance. Turn it on for a chat with the <GlobeIcon aria-label="globe" className="inline size-3.5 align-[-2px]" /> button beside the message box. Links in your message are then read directly.</>}
         alert={saveError !== undefined ? <ErrorNotice title="The web search settings weren’t saved" description={saveError} /> : undefined}
         control={<Switch aria-label="Web search in Chat" checked={saved.enabled} disabled={busy} onCheckedChange={(checked) => commit({ enabled: checked })} />}
       />
@@ -199,6 +199,11 @@ function WebSearchForm({ saved }: { readonly saved: WebSearchSettings }) {
             {readPageOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
           </SelectContent>
         </Select>}
+      />
+      <SettingsRow
+        label="Accept cookie consent when reading pages"
+        hint="Reads YouTube and Google pages that otherwise show only their consent page, by sending them their « Reject all » consent cookie (SOCS), to those sites only. No cookie of yours is ever sent and none is kept. Other sites’ banners are not handled: a page they hide stays unread."
+        control={<Switch aria-label="Accept cookie consent when reading pages" checked={saved.acceptConsent} disabled={busy} onCheckedChange={(checked) => commit({ acceptConsent: checked })} />}
       />
       <SettingsRow
         label="Test the instance"

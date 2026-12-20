@@ -80,35 +80,44 @@ export const localDate = (millis: number): string => {
 }
 
 /**
- * A web search's outcome as the model reads it: numbered results to answer from and cite, or why the
- * search failed. A search that did not run adds nothing.
+ * A web search's outcome as the model reads it: the message's links as read and numbered results to answer
+ * from and cite, or why something could not be read. A search that did not run adds nothing.
  */
 export const webSearchNote = (outcome: WebSearchOutcome, date: string): string | undefined => {
-  switch (outcome._tag) {
-    case "Disabled":
-      return undefined
-    case "Failed":
-      return `[Today is ${date}. Web search for "${outcome.query}" failed: ${outcome.message}]\n` +
-        "[Answer from what you already know, and tell the user the web search did not work.]"
-    case "Found":
-      if (outcome.results.length === 0) {
-        return `[Today is ${date}. Web search for "${outcome.query}" found no results.]\n` +
-          "[Answer from what you already know, and tell the user the web search found nothing.]"
-      }
-      return [
-        `[Today is ${date}. Web search results for "${outcome.query}":]`,
-        ...outcome.results.map((result, index) =>
-          [
-            `[${index + 1}] ${result.title}`,
-            `URL: ${result.url}`,
-            ...(result.page !== undefined
-              ? [`Page content:\n${result.page}`]
-              : result.snippet.length > 0 ? [`Snippet: ${result.snippet}`] : []),
-          ].join("\n")
-        ),
-        "[End of web search results. Answer the message below from these results: give the concrete facts they contain (titles, figures, dates, listings), cite each one you use as [n] with its URL, and say plainly what the results do not answer instead of guessing.]",
-      ].join("\n\n")
-  }
+  if (outcome._tag === "Disabled") return undefined
+  // The message's links come first, then the search results, numbered on from them.
+  const links = outcome.links.map((link, index) =>
+    link.read._tag === "Read"
+      ? `[${index + 1}] Link from the message\nURL: ${link.url}\nPage content:\n${link.read.text}`
+      : `[${index + 1}] Link from the message\nURL: ${link.url}\nCould not be read: ${link.read.reason}. Its content is unknown: do not guess it.`
+  )
+  const search = outcome._tag === "Failed"
+    ? [`[Web search for "${outcome.query}" failed: ${outcome.message}]`]
+    : outcome.query === undefined
+      ? []
+      : outcome.results.length === 0
+        ? [`[Web search for "${outcome.query}" found no results.]`]
+        : [
+            `[Web search results for "${outcome.query}":]`,
+            ...outcome.results.map((result, index) =>
+              [
+                `[${links.length + index + 1}] ${result.title}`,
+                `URL: ${result.url}`,
+                ...(result.page !== undefined
+                  ? [`Page content:\n${result.page}`]
+                  : result.snippet.length > 0 ? [`Snippet: ${result.snippet}`] : []),
+              ].join("\n")
+            ),
+          ]
+  const found = outcome.links.some((link) => link.read._tag === "Read") || (outcome._tag === "Found" && outcome.results.length > 0)
+  return [
+    `[Today is ${date}.${links.length > 0 ? " The links in the message were read:" : ""}]`,
+    ...links,
+    ...search,
+    found
+      ? "[End of web content. Answer the message below from this content: give the concrete facts it contains (titles, figures, dates, listings), cite each source you use as [n] with its URL, and say plainly what it does not answer instead of guessing.]"
+      : "[Nothing could be read. Tell the user so, then answer only from what you already know, without inventing the content of the links or results.]",
+  ].join("\n\n")
 }
 
 export const attachmentIdOf = (attachment: ChatAttachment): AttachmentId =>
