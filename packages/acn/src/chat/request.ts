@@ -9,6 +9,7 @@ import type {
   SavedImage,
 } from "@magnitudedev/acn-protocol"
 import type { StoredChatAttachment } from "@magnitudedev/storage"
+import type { WebSearchOutcome } from "../web-search"
 
 // The engine request for a response (spec section 6), from the transcript before it and its
 // `response_started`.
@@ -67,6 +68,34 @@ const wellFormed = <A>(value: A): A => {
 export interface BuildRequestContext {
   readonly vision?: boolean
   readonly attachments?: ReadonlyMap<AttachmentId, StoredChatAttachment>
+  /** What a web search found for the message this response answers, shown to the model before that message. */
+  readonly webSearch?: string | undefined
+}
+
+/**
+ * A web search's outcome as the model reads it: numbered results to answer from and cite, or why the
+ * search failed. A search that did not run adds nothing.
+ */
+export const webSearchNote = (outcome: WebSearchOutcome, date: string): string | undefined => {
+  switch (outcome._tag) {
+    case "Disabled":
+      return undefined
+    case "Failed":
+      return `[Web search for "${outcome.query}" failed: ${outcome.message}]\n` +
+        "[Answer from what you already know, and tell the user the web search did not work.]"
+    case "Found":
+      if (outcome.results.length === 0) {
+        return `[Web search for "${outcome.query}" on ${date} found no results.]\n` +
+          "[Answer from what you already know, and tell the user the web search found nothing.]"
+      }
+      return [
+        `[Web search results for "${outcome.query}", retrieved ${date}]`,
+        ...outcome.results.map((result, index) =>
+          [`[${index + 1}] ${result.title}`, `URL: ${result.url}`, ...(result.snippet.length > 0 ? [result.snippet] : [])].join("\n")
+        ),
+        "[End of web search results. Use them to answer the message below when they are relevant, cite the ones you use as [n] with their URL, and say so if they don't answer it.]",
+      ].join("\n\n")
+  }
 }
 
 export const attachmentIdOf = (attachment: ChatAttachment): AttachmentId =>
@@ -100,6 +129,11 @@ export const buildRequest = (
       : [],
   )
   const dropped = droppedImageIds(images)
+  // Search results join only the message this response answers, the latest one: the history before it
+  // stays as it was sent, so the engine's prefix cache still holds it.
+  const searched = context.webSearch === undefined
+    ? -1
+    : history.findLastIndex((message) => message._tag === "user")
 
   const imageParts = (image: SavedImage): ReadonlyArray<Part> => {
     const anchor = `[Image: ${image.name}, ${image.width}x${image.height}]`
@@ -163,10 +197,14 @@ export const buildRequest = (
         { role: "system", content: settings.systemPrompt },
         // Preserve reasoning_content across turns so the engine's prefix cache stays append-only.
         // Only responses with neither text nor reasoning (e.g. failed before any output) are omitted.
-        ...history.flatMap((message): readonly Native.ChatMessageRequestEncoded[] => {
+        ...history.flatMap((message, index): readonly Native.ChatMessageRequestEncoded[] => {
           if (message._tag === "user") {
-            if (message.attachments.length === 0) return [{ role: "user", content: message.text }]
+            const note = index === searched ? context.webSearch : undefined
+            if (message.attachments.length === 0) {
+              return [{ role: "user", content: note === undefined ? message.text : `${note}\n\n${message.text}` }]
+            }
             const parts: Array<Part> = [
+              ...(note === undefined ? [] : [{ type: "text" as const, text: note }]),
               ...message.attachments.flatMap(attachmentParts),
               ...(message.text.length > 0 ? [{ type: "text" as const, text: message.text }] : []),
             ]

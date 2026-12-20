@@ -360,6 +360,19 @@ describe("Chat requests", () => {
     expect(settings.stop).toEqual(["END"])
   })
 
+  it("keeps the latest response's web search choice and sends it only when on", () => {
+    const messages = Schema.decodeUnknownSync(Schema.Array(ChatMessage))([
+      { type: "user", id: "message-1", text: "News?", attachments: [], time: 0 },
+      { type: "assistant", id, model: "qwen3-8b", settings: { systemPrompt: "", stop: [] }, webSearch: true, started: 0, content: [] },
+    ])
+    const settings = chatRequestSettings(messages)
+    expect(settings.webSearch).toBe(true)
+    expect(Option.map(chatRequest(settings), (sent) => sent.webSearch)).toEqual(Option.some(true))
+    const off = chatRequest({ ...settings, webSearch: false })
+    expect(Option.map(off, (sent) => "webSearch" in sent)).toEqual(Option.some(false))
+    expect(chatRequestSettings([]).webSearch).toBeUndefined()
+  })
+
   it("makes a request only once a model is chosen", () => {
     const settings = chatRequestSettings([])
     expect(chatRequest(settings)).toEqual(Option.none())

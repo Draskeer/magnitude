@@ -19,7 +19,8 @@ import { ServingUsage, ServingUsageRecord } from "../serving-usage"
 import { ChatAttachmentReader, ChatEngine, ResponseActivity, storageFailed } from "./engine"
 import { Transcript } from "./folds"
 import { ChatInference, requestRejected } from "./inference"
-import { buildRequest, historyAttachmentIds, historyHasImages } from "./request"
+import { buildRequest, historyAttachmentIds, historyHasImages, webSearchNote } from "./request"
+import { WebSearch } from "../web-search"
 
 // Runs each started response: builds its request, streams it, and records what the stream shows.
 // Output is recorded in groups of one part each, no longer than this, so a crash loses under this
@@ -169,6 +170,7 @@ export const Generation = ChatEngine.Worker.define({
       const attachmentReader = yield* ChatAttachmentReader
       const activity = yield* InferenceActivity
       const servingUsage = yield* ServingUsage
+      const searcher = yield* Effect.serviceOption(WebSearch)
       const { responseId } = started
       const begun: Anchor = yield* Effect.all({
         wall: Effect.map(Clock.currentTimeMillis, (wall) => Math.max(wall, DateTime.toEpochMillis(started.time))),
@@ -249,7 +251,21 @@ export const Generation = ChatEngine.Worker.define({
               Effect.catchAll(() => Effect.succeed(false)),
             )
           : false
-        const request = yield* buildRequest(history, started, { attachments, vision }).pipe(Effect.mapError(() => requestRejected))
+        // A response that asked for web search searches for the message it answers first. Search
+        // never fails the response: a failure is told to the model, which answers without results.
+        const webSearch = started.webSearch === true && Option.isSome(searcher)
+          ? yield* Effect.gen(function* () {
+              const asked = Arr.findLast(history, (message) => message._tag === "user")
+              if (Option.isNone(asked) || asked.value._tag !== "user") return undefined
+              yield* update(ResponseActivity, Option.some({
+                _tag: "phase",
+                responseId,
+                phase: { phase: { _tag: "searching" }, progress: Option.none() },
+              })).pipe(Effect.catchAll(outputNotRecorded))
+              return webSearchNote(yield* searcher.value.search(asked.value.text), DateTime.formatIsoDateUtc(started.time))
+            })
+          : undefined
+        const request = yield* buildRequest(history, started, { attachments, vision, webSearch }).pipe(Effect.mapError(() => requestRejected))
         observed.requested = true
         const chunks = yield* Stream.toQueue(inference.generate(request))
         let streaming = true

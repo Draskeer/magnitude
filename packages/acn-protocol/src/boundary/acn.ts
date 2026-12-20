@@ -39,6 +39,9 @@ export const RemoteMagnitudeRpcs = {
     getServerMachine: Configuration.getServerMachine,
     getOnboarding: Configuration.getOnboarding,
     completeOnboarding: Configuration.completeOnboarding,
+    // Remote sessions may see whether Chat can search the web; changing or testing the instance,
+    // which makes this machine send requests to an address, stays loopback-only.
+    getWebSearch: Configuration.getWebSearch,
   },
   connections: {
     describeHarnessSetup: Connections.describeHarnessSetup,

@@ -54,6 +54,8 @@ describe("ACN boundary lifecycle policy", () => {
       "SetGpuDevices",
       "GetMemoryLimits",
       "SetMemoryLimits",
+      "SetWebSearch",
+      "TestWebSearch",
       "WatchHarnessConnections",
       "ConnectHarness",
       "SyncHarnessConnections",

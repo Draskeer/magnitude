@@ -16,6 +16,8 @@ import {
   OnboardingSettings,
   ServerMachine,
   ServerSettingsFailed,
+  WebSearchSettings,
+  WebSearchTestResult,
 } from "../schemas/server-settings"
 
 const GetModelStorage = Rpc.make("GetModelStorage", {
@@ -115,6 +117,26 @@ const SetMemoryLimits = Rpc.make("SetMemoryLimits", {
   error: ServerSettingsFailed,
 }).pipe(atMostOnce)
 
+const GetWebSearch = Rpc.make("GetWebSearch", {
+  payload: Schema.Struct({}),
+  success: WebSearchSettings,
+  error: ServerSettingsFailed,
+}).pipe(replaySafe)
+
+/** Saves the SearXNG instance Chat searches the web with; applies to the next response that searches. */
+const SetWebSearch = Rpc.make("SetWebSearch", {
+  payload: WebSearchSettings,
+  success: WebSearchSettings,
+  error: ServerSettingsFailed,
+}).pipe(atMostOnce)
+
+/** Runs one search against these settings, saved or not, to check the instance answers in JSON. */
+const TestWebSearch = Rpc.make("TestWebSearch", {
+  payload: WebSearchSettings,
+  success: WebSearchTestResult,
+  error: ServerSettingsFailed,
+}).pipe(replaySafe)
+
 export const Configuration = {
   getModelStorage: GetModelStorage,
   setModelStorage: SetModelStorage,
@@ -131,4 +153,7 @@ export const Configuration = {
   getServerMachine: GetServerMachine,
   getOnboarding: GetOnboarding,
   completeOnboarding: CompleteOnboarding,
+  getWebSearch: GetWebSearch,
+  setWebSearch: SetWebSearch,
+  testWebSearch: TestWebSearch,
 }

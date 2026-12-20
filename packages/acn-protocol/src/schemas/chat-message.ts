@@ -10,6 +10,7 @@ import {
   ResponseSettings,
   ResponseTimings,
   ResponseUsage,
+  ResponseWebSearch,
 } from "./session-event"
 import { ServingModelId } from "./serving-usage"
 import { engineFailureSentence } from "./engine-failure"
@@ -61,6 +62,7 @@ export const ChatAssistantMessage = tagged("assistant", {
   model: ServingModelId,
   reasoningEffort: optional(ResponseReasoningEffort),
   settings: ResponseSettings,
+  webSearch: ResponseWebSearch,
   started: Millis,
   content: Schema.Array(ChatContentPart),
   /** Absent while the response runs. */
@@ -94,6 +96,8 @@ export const ModelLoadingStage = Schema.Literal(
 export type ModelLoadingStage = typeof ModelLoadingStage.Type
 
 export const ResponsePhase = Schema.Union(
+  /** Searching the web for the message it answers, before its request is sent. */
+  tagged("searching", {}),
   tagged("queued", {}),
   tagged("preparing", {}),
   tagged("model_loading", { stage: ModelLoadingStage }),

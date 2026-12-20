@@ -131,6 +131,47 @@ export type MemoryLimitsSettings = typeof MemoryLimitsSettings.Type
 export const MemoryLimitsChange = MemoryLimitsSettings
 export type MemoryLimitsChange = typeof MemoryLimitsChange.Type
 
+/**
+ * Why a SearXNG instance address can't be used, if it can't: it must be an absolute http(s) URL with no
+ * credentials, query or fragment, since the search path and query are added to it.
+ */
+export const webSearchUrlProblem = (value: string): string | undefined => {
+  if (value.trim() !== value || value.length === 0) return "Enter the address of your SearXNG instance."
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return "Enter a full address, such as http://127.0.0.1:8888."
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "The address must start with http:// or https://."
+  if (parsed.username !== "" || parsed.password !== "") return "The address must not contain a user name or password."
+  if (parsed.search !== "" || parsed.hash !== "") return "The address must not contain a query (?) or fragment (#)."
+  return undefined
+}
+
+export const WEB_SEARCH_MAX_RESULTS = 10
+
+/** The SearXNG instance Chat searches the web with, when a chat asks for it. */
+export const WebSearchSettings = Schema.Struct({
+  enabled: Schema.Boolean,
+  url: Schema.String.pipe(
+    Schema.maxLength(2_048),
+    Schema.filter((value) => webSearchUrlProblem(value) ?? true),
+  ),
+  maxResults: Schema.Int.pipe(Schema.between(1, WEB_SEARCH_MAX_RESULTS)),
+})
+export type WebSearchSettings = typeof WebSearchSettings.Type
+
+export const DEFAULT_WEB_SEARCH_SETTINGS: WebSearchSettings = {
+  enabled: false,
+  url: "http://127.0.0.1:8888",
+  maxResults: 5,
+}
+
+/** A test search answered: how many results the instance returned. */
+export const WebSearchTestResult = Schema.Struct({ results: Schema.NonNegativeInt })
+export type WebSearchTestResult = typeof WebSearchTestResult.Type
+
 export class ServerSettingsFailed extends Schema.TaggedError<ServerSettingsFailed>()("ServerSettingsFailed", {
   message: Schema.String,
 }) {}

@@ -98,6 +98,7 @@ export const Transcript = ChatEngine.Projection.singleton({
         model: event.model,
         reasoningEffort: event.reasoningEffort,
         settings: event.settings,
+        ...(event.webSearch === true ? { webSearch: true as const } : {}),
         started: event.time,
         content: [],
         end: Option.none(),

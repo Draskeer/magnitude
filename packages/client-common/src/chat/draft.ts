@@ -32,6 +32,8 @@ import type { AgentClient } from "../state/agent-client"
 export type ChatRequestSettings = RequestedResponseSettings & {
   readonly model: Option.Option<ServingModelId>
   readonly reasoningEffort: Option.Option<ResponseReasoningEffort>
+  /** Whether the response searches the web first; a chat keeps its latest response's choice. */
+  readonly webSearch?: boolean
 }
 
 /** A request as sent: its model chosen. */
@@ -39,6 +41,7 @@ export interface ChatRequest {
   readonly model: ServingModelId
   readonly reasoningEffort: Option.Option<ResponseReasoningEffort>
   readonly settings: RequestedResponseSettings
+  readonly webSearch?: true
 }
 
 /** A file chosen in the composer, waiting to be sent. */
@@ -119,12 +122,22 @@ export const defaultResponseSettings = Schema.decodeUnknownSync(RequestedRespons
 export const chatRequestSettings = (messages: ReadonlyArray<ChatMessage>): ChatRequestSettings =>
   Option.match(latestResponse(messages), {
     onNone: () => ({ ...defaultResponseSettings, model: Option.none(), reasoningEffort: Option.none() }),
-    onSome: (response) => ({ ...response.settings, model: Option.some(response.model), reasoningEffort: response.reasoningEffort }),
+    onSome: (response) => ({
+      ...response.settings,
+      model: Option.some(response.model),
+      reasoningEffort: response.reasoningEffort,
+      ...(response.webSearch === true ? { webSearch: true } : {}),
+    }),
   })
 
 /** The request these settings make, once a model is chosen. */
-export const chatRequest = ({ model, reasoningEffort, ...settings }: ChatRequestSettings): Option.Option<ChatRequest> =>
-  Option.map(model, (chosen) => ({ model: chosen, reasoningEffort, settings }))
+export const chatRequest = ({ model, reasoningEffort, webSearch, ...settings }: ChatRequestSettings): Option.Option<ChatRequest> =>
+  Option.map(model, (chosen) => ({
+    model: chosen,
+    reasoningEffort,
+    settings,
+    ...(webSearch === true ? { webSearch: true as const } : {}),
+  }))
 
 /** Presentation drafts survive navigation without copying the watched chat. */
 export const selectedChat = Atom.keepAlive(Atom.make<SessionId | null>(null))

@@ -15,6 +15,7 @@ import { MagnitudeMark } from "./components/magnitude-mark"
 import {
   ArrowLeftIcon,
   ChatCircleIcon,
+  GlobeIcon,
   SidebarSimpleIcon,
   ArrowUpRightIcon,
   CubeIcon,
@@ -71,6 +72,7 @@ import { OtherApps } from "./components/other-apps"
 import { ModelLocationsRow, ModelLocationsView } from "./components/model-locations"
 import { HuggingFaceRow } from "./components/hugging-face"
 import { ModelIdleTimeoutRow } from "./components/model-idle-timeout"
+import { WebSearchSettingsSection } from "./components/web-search"
 import { HostNotices } from "./components/host-notices"
 import { ModelsScreen } from "./components/models/models-screen"
 import { MachineCard, MachineStrip } from "./components/models/parts"
@@ -637,10 +639,11 @@ function SignOutRow() {
     alert={Result.isFailure(signingOut) && !signingOut.waiting ? <ErrorNotice title="Couldn’t sign out" description="Check that this device can still reach Magnitude, then try again." /> : undefined}
     control={<Button size="sm" variant="outline" disabled={signingOut.waiting} onClick={() => run()}>Sign out</Button>} />
 }
-type SettingsTab = "general" | "chat" | "storage" | "network" | "usage" | "about"
+type SettingsTab = "general" | "chat" | "webSearch" | "storage" | "network" | "usage" | "about"
 const settingsTabs: ReadonlyArray<{ readonly key: SettingsTab; readonly label: string; readonly icon: Icon }> = [
   { key: "general", label: "General", icon: SlidersIcon },
   { key: "chat", label: "Chat", icon: ChatCircleIcon },
+  { key: "webSearch", label: "Web search", icon: GlobeIcon },
   { key: "storage", label: "Storage", icon: HardDrivesIcon },
   { key: "network", label: "Network", icon: WifiHighIcon },
   { key: "usage", label: "Usage", icon: ChartBarIcon },
@@ -657,6 +660,8 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
   const client = useAgentClient()
   const navigate = useNavigate()
   const { remote } = useRemoteAccess()
+  // Web search makes this machine send requests to an address, so only this machine changes it.
+  const visibleTabs = remote ? settingsTabs.filter(({ key }) => key !== "webSearch") : settingsTabs
   const narrow = useNarrowViewport()
   // A model's "Chat settings" shortcut opens Settings on Chat with that model chosen; opening spends the shortcut.
   const target = useAtomValue(chatSettingsTarget)
@@ -673,13 +678,13 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
     <div className={narrow ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1"}>
       {narrow
         ? <div className="shrink-0 border-b border-slate-200 px-6 py-3 dark:border-slate-750">
-            <Select items={settingsTabs.map(({ key, label }) => ({ value: key, label }))} value={tab} onValueChange={next => { if (next) choose(next as SettingsTab) }}>
+            <Select items={visibleTabs.map(({ key, label }) => ({ value: key, label }))} value={tab} onValueChange={next => { if (next) choose(next as SettingsTab) }}>
               <SelectTrigger aria-label="Settings section" className="w-full text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>{settingsTabs.map(({ key, label }) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent>
+              <SelectContent>{visibleTabs.map(({ key, label }) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent>
             </Select>
           </div>
         : <nav aria-label="Settings sections" className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-slate-200 p-3 dark:border-slate-750">
-            {settingsTabs.map(({ key, label, icon: TabIcon }) =>
+            {visibleTabs.map(({ key, label, icon: TabIcon }) =>
               <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => choose(key)}
                 className={`flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium ${tab === key ? "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
                 <TabIcon className="size-4 shrink-0" />{label}
@@ -709,6 +714,7 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
             actionLabel="Try again"
           >
             {tab === "general" && <><ThisMachine /><div className="mt-4" /><SettingsStatus observation={observation} /><SettingsGroup><ThemeRow /><LaunchAtLoginRow /><AutomaticUpdatesRow /><HuggingFaceRow /><ModelIdleTimeoutRow /></SettingsGroup></>}
+            {tab === "webSearch" && !remote && <WebSearchSettingsSection />}
             {tab === "chat" && <ChatModelSettings initialModel={shortcut ?? undefined} onOpenModels={() => { onClose(); navigate("models") }} />}
             {tab === "storage" && <SettingsGroup><ModelStorageRow /><ModelLocationsRow onManage={() => setLocations(true)} /></SettingsGroup>}
             {tab === "network" && <SettingsGroup><NetworkAccessRows /></SettingsGroup>}

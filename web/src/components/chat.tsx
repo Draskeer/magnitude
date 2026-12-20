@@ -69,6 +69,7 @@ import { chatModelsPending, useChatModels } from "./chat/served-models"
 import { ChatSkeleton, ChatTranscriptSkeleton, ModelPickerSkeleton } from "./chat/skeletons"
 import { submitBlocked } from "./chat/submit-blocked"
 import { MESSAGE_CHARS, PASTE_TOO_LONG, noticeAfterEdit, pasteTooLong } from "./chat/paste"
+import { useWebSearchAvailable, WebSearchToggle } from "./web-search"
 import { useNavigate } from "../session"
 import type { ServiceObservation } from "../service-view"
 
@@ -144,15 +145,21 @@ function ChatView({
   // Each model's settings live in Settings → Chat; a chat chooses its model and thinking level, keeping the level
   // its latest response used until it chooses another.
   const continued = Option.isSome(transcript.model) && resolveModelId(transcript.model.value) === modelId
+  // Web search is the chat's own choice, whatever its model: it keeps its latest response's until it chooses again,
+  // and applies only while web search is turned on in Settings.
+  const webSearchAvailable = useWebSearchAvailable()
   const settings: ChatRequestSettings = {
     ...(model ? chatStartingSettings(model, saved) : transcript),
     ...(continued ? { reasoningEffort: transcript.reasoningEffort } : {}),
+    ...(transcript.webSearch === true ? { webSearch: true } : {}),
     ...draft.settings,
   }
+  const webSearch = webSearchAvailable && settings.webSearch === true
   const effectiveSettings: ChatRequestSettings = {
     ...settings,
     model: modelId ? Option.some(ServingModelId.make(modelId)) : none(),
     reasoningEffort: reasoningEffortFor(model, settings.reasoningEffort),
+    webSearch,
   }
   const request = chatRequest(effectiveSettings)
   const settingsValid = Schema.is(Schema.typeSchema(RequestedResponseSettings))(
@@ -184,8 +191,8 @@ function ChatView({
   ) => {
     clearError()
     revokeUploadPreviews(registry.get(chatDraft(null)).uploads)
-    // The new chat keeps this model and starts from its settings.
-    const nextSettings = { model: effectiveSettings.model }
+    // The new chat keeps this model and web search choice, and starts from the model's settings.
+    const nextSettings = { model: effectiveSettings.model, ...(webSearch ? { webSearch: true } : {}) }
     if (carryover && id !== null) {
       void carryoverChatTurnToNewDraft(
         registry,
@@ -557,6 +564,9 @@ function ChatView({
               <div className="mt-3 flex items-end justify-between gap-2">
                 <div className="flex shrink-0 items-center">
                   <AddAttachmentMenu onFiles={(files) => void addFiles(files)} input={input} disabled={pending} />
+                  {webSearchAvailable && (
+                    <WebSearchToggle on={webSearch} disabled={pending} onChange={(on) => patch({ webSearch: on })} />
+                  )}
                 </div>
                 <div className="flex min-w-0 items-center justify-end gap-2">
                   {loadingConversation ? (

@@ -44,6 +44,12 @@ const CompleteOnboarding = mutation(Rpcs.completeOnboarding, (client) => client.
   synchronize: () => QueryClient.invalidate(GetOnboarding.match({})),
 });
 
+const GetWebSearch = query(Rpcs.getWebSearch, (client) => client.configuration.getWebSearch);
+const SetWebSearch = mutation(Rpcs.setWebSearch, (client) => client.configuration.setWebSearch, {
+  synchronize: () => QueryClient.invalidate(GetWebSearch.match({})),
+});
+const TestWebSearch = mutation(Rpcs.testWebSearch, (client) => client.configuration.testWebSearch);
+
 export const Configuration = Group.make({
   GetModelStorage,
   SetModelStorage,
@@ -60,4 +66,7 @@ export const Configuration = Group.make({
   GetServerMachine,
   GetOnboarding,
   CompleteOnboarding,
+  GetWebSearch,
+  SetWebSearch,
+  TestWebSearch,
 });

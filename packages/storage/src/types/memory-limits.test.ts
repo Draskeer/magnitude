@@ -28,6 +28,7 @@ describe("memoryLimits config schema and helpers", () => {
       inference: Option.none(),
       models: Option.none(),
       chatModelDefaults: Option.none(),
+      webSearch: Option.none(),
       onboarding: Option.none(),
     })
     expect("memoryLimits" in encoded).toBe(false)

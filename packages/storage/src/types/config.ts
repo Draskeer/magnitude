@@ -175,6 +175,9 @@ export const MagnitudeConfigSchema = Schema.Struct({
   inference: SerializableOptional(InferenceConfigSchema),
   models: SerializableOptional(CustomModelsConfigSchema),
   chatModelDefaults: SerializableOptional(ChatModelDefaultsConfigSchema),
+  // The SearXNG instance Chat searches the web with. Kept as written and decoded by its reader, so a
+  // hand edit it can't read falls back to the defaults without making the whole file unreadable.
+  webSearch: SerializableOptional(Schema.Unknown),
   onboarding: SerializableOptional(Schema.Literal("Pending", "Completed")),
 })
 

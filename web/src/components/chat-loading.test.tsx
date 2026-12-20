@@ -176,6 +176,9 @@ describe("ChatPage startup loading state", () => {
         StopChatResponse: Atom.make(Result.initial()),
         RenameChat: Atom.make(Result.initial()),
       },
+      Configuration: {
+        GetWebSearch: () => Atom.make({ result: Result.initial() }),
+      },
     } as unknown as AgentClient
     const session = {
       navigate: () => {

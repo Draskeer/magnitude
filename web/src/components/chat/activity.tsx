@@ -20,6 +20,7 @@ const elapsed = (ms: number) => {
 }
 const phases = {
   starting: "Starting request",
+  searching: "Searching the web",
   model_queued: "Waiting for model",
   preparing_model: "Preparing model",
   compiling: "Compiling kernels",
@@ -37,6 +38,7 @@ const budgetLabel = (ms: number) =>
   ms >= 60_000 ? `up to ${Math.max(1, Math.round(ms / 60_000))} min` : `up to ${Math.max(1, Math.round(ms / 1000))}s`
 const substatuses = {
   starting: "Connecting to inference",
+  searching: "Asking SearXNG",
   model_queued: "Awaiting model availability",
   preparing_model: "Planning device execution",
   compiling: "Building kernels for this device (one-time, usually under 1 min)",
@@ -69,6 +71,7 @@ export const responseActivity = (
     onNone: () => "starting",
     onSome: ({ phase }) => {
       switch (phase._tag) {
+        case "searching":
         case "queued":
         case "preparing":
         case "prefill":

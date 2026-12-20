@@ -113,6 +113,7 @@ const responseStarted = (
   model: input.model,
   reasoningEffort: input.reasoningEffort,
   settings: input.settings,
+  ...(input.webSearch === true ? { webSearch: true as const } : {}),
 })
 
 /** Whether a start already took effect, which makes model validation unnecessary. */

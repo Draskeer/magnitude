@@ -34,6 +34,12 @@ export type ResponseSettings = typeof ResponseSettings.Type
 export const ResponseReasoningEffort = Schema.String
 export type ResponseReasoningEffort = typeof ResponseReasoningEffort.Type
 
+/**
+ * Whether the response searches the web for the message it answers before generating: present only
+ * when it does, so a response that doesn't is stored exactly as before web search existed.
+ */
+export const ResponseWebSearch = Schema.optionalWith(Schema.Literal(true), { exact: true })
+
 export const ResponseOutputPart = Schema.Literal("text", "reasoning")
 export type ResponseOutputPart = typeof ResponseOutputPart.Type
 
@@ -134,6 +140,7 @@ export const ResponseStarted = tagged("response_started", {
   model: ServingModelId,
   reasoningEffort: optional(ResponseReasoningEffort),
   settings: ResponseSettings,
+  webSearch: ResponseWebSearch,
 })
 export type ResponseStarted = typeof ResponseStarted.Type
 

@@ -1,5 +1,6 @@
 import { BunSqliteDriverLayer } from "@magnitudedev/storage/sqlite/bun"
 import { ChatInferenceLive } from "./chat/inference"
+import { WebSearchLive } from "./web-search"
 import { ChatServiceLive } from "./chat/service"
 import { ChatModelDefaultsStoreLive } from "./chat/model-defaults"
 import {
@@ -325,7 +326,7 @@ const AcnServicesLayer = (dataDir: string) => {
   const withSharedClient = Layer.provideMerge(SharedProviderClientLive, localServices)
   const withCatalog = Layer.provideMerge(ProviderModelCatalogLive, withSharedClient)
   const withUsage = Layer.provideMerge(Layer.merge(ServingUsageLive, InferenceActivityLive), withCatalog)
-  const withInference = Layer.provideMerge(ChatInferenceLive, withUsage)
+  const withInference = Layer.provideMerge(Layer.merge(ChatInferenceLive, WebSearchLive), withUsage)
   const withChats = Layer.provideMerge(
     ChatServiceLive.pipe(Layer.provide(ChatStoreLive.pipe(Layer.provide(BunSqliteDriverLayer)))),
     withInference,
