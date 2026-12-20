@@ -159,6 +159,10 @@ export const WEB_SEARCH_MAX_READ_PAGES = 5
 export const WebSearchCategory = Schema.Literal("auto", "general", "news")
 export type WebSearchCategory = typeof WebSearchCategory.Type
 
+/** How pages are rendered in a browser: never, when a plain read finds little text, or every time. */
+export const WebSearchRenderMode = Schema.Literal("off", "fallback", "always")
+export type WebSearchRenderMode = typeof WebSearchRenderMode.Type
+
 /** A SearXNG search language: a language code such as `fr` or `fr-FR`, `all`, or `auto`. */
 export const WebSearchLanguage = Schema.String.pipe(Schema.pattern(/^(all|auto|[a-z]{2,3}(-[A-Za-z]{2,4})?)$/))
 
@@ -180,6 +184,10 @@ export const WebSearchSettings = Schema.Struct({
    * « reject optional cookies » consent cookie, and only to that site.
    */
   acceptConsent: Schema.optionalWith(Schema.Boolean, { default: () => true }),
+  /** Whether pages are rendered in this machine's browser, for pages built by JavaScript: never, as a fallback, or always. */
+  renderPages: Schema.optionalWith(WebSearchRenderMode, { default: () => "fallback" as const }),
+  /** Seconds a page may take to render in the browser. */
+  renderTimeoutSeconds: Schema.optionalWith(Schema.Int.pipe(Schema.between(5, 60)), { default: () => 15 }),
 })
 export type WebSearchSettings = typeof WebSearchSettings.Type
 
@@ -191,10 +199,17 @@ export const DEFAULT_WEB_SEARCH_SETTINGS: WebSearchSettings = {
   language: "fr",
   readPages: 3,
   acceptConsent: true,
+  renderPages: "fallback",
+  renderTimeoutSeconds: 15,
 }
 
 /** A test search answered: how many results the instance returned, and how many of their pages were read. */
-export const WebSearchTestResult = Schema.Struct({ results: Schema.NonNegativeInt, pagesRead: Schema.NonNegativeInt })
+export const WebSearchTestResult = Schema.Struct({
+  results: Schema.NonNegativeInt,
+  pagesRead: Schema.NonNegativeInt,
+  /** The browser pages are rendered with, or null when this machine has none. */
+  browser: Schema.NullOr(Schema.String),
+})
 export type WebSearchTestResult = typeof WebSearchTestResult.Type
 
 export class ServerSettingsFailed extends Schema.TaggedError<ServerSettingsFailed>()("ServerSettingsFailed", {

@@ -10,6 +10,7 @@ import {
 import { GlobalStorage, MagnitudeConfigSchema, makeConfigStorage, readStructuredFile } from "@magnitudedev/storage"
 import { AcnChanges } from "./changes"
 import { MAX_PAGE_TEXT_CHARS, readPage, type PageRead } from "./page-reader"
+import { renderPage, systemBrowser } from "./page-renderer"
 
 // Web search for Chat through a SearXNG instance the user runs. The instance, and whether Chat may use
 // it, are saved in config.json; a chat asks for a search per response, and the response's request then
@@ -301,7 +302,16 @@ export const WebSearchLive = Layer.effect(
         })
       )
 
-    const reading = (instance: WebSearchSettings) => ({ language: instance.language, acceptConsent: instance.acceptConsent })
+    // How pages are read under these settings: plainly, and rendered in this machine's browser when the
+    // settings ask for it; a link the user gave is given more room in the browser too.
+    const reading = (instance: WebSearchSettings, maxChars = MAX_PAGE_TEXT_CHARS) => ({
+      language: instance.language,
+      acceptConsent: instance.acceptConsent,
+      render: {
+        mode: instance.renderPages,
+        page: (url: string) => renderPage(url, { maxChars, timeoutMs: instance.renderTimeoutSeconds * 1_000, acceptConsent: instance.acceptConsent }),
+      },
+    })
 
     // A news search that finds nothing recent searches the general web instead. The first pages are
     // then read side by side; a page that can't be read keeps its snippet.
@@ -325,7 +335,7 @@ export const WebSearchLive = Layer.effect(
       Effect.forEach(
         links,
         (url) => Effect.map(
-          readPage(url, { ...reading(instance), maxChars: MAX_LINK_TEXT_CHARS, timeoutMs: LINK_TIMEOUT_MS }),
+          readPage(url, { ...reading(instance, MAX_LINK_TEXT_CHARS), maxChars: MAX_LINK_TEXT_CHARS, timeoutMs: LINK_TIMEOUT_MS }),
           (read): WebSearchLink => ({ url, read }),
         ),
         { concurrency: "unbounded" }
@@ -343,7 +353,11 @@ export const WebSearchLive = Layer.effect(
         ),
       test: (instance) =>
         run(instance, { query: "SearXNG", category: "general", timeRange: undefined }).pipe(
-          Effect.map((results) => ({ results: results.length, pagesRead: results.filter((result) => result.page !== undefined).length })),
+          Effect.map((results) => ({
+            results: results.length,
+            pagesRead: results.filter((result) => result.page !== undefined).length,
+            browser: instance.renderPages === "off" ? null : systemBrowser()?.name ?? null,
+          })),
           Effect.mapError((failure) => new ServerSettingsFailed({ message: failure.message }))
         ),
       search: (text) =>

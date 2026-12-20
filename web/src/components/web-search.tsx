@@ -8,6 +8,7 @@ import {
   WEB_SEARCH_MAX_RESULTS,
   webSearchUrlProblem,
   type WebSearchCategory,
+  type WebSearchRenderMode,
   type WebSearchSettings,
 } from "@magnitudedev/sdk"
 import { GlobeIcon } from "@phosphor-icons/react"
@@ -45,6 +46,16 @@ const LANGUAGES: ReadonlyArray<{ readonly value: string; readonly label: string 
 /** The language choices, with a hand-edited language kept so it is shown and preserved. */
 const languageOptions = (current: string) =>
   LANGUAGES.some((option) => option.value === current) ? LANGUAGES : [...LANGUAGES, { value: current, label: current }]
+
+const renderOptions: ReadonlyArray<{ readonly value: WebSearchRenderMode; readonly label: string }> = [
+  { value: "off", label: "Off" },
+  { value: "fallback", label: "Fallback" },
+  { value: "always", label: "Always" },
+]
+
+/** The time choices for a render, with a hand-edited value kept so it is shown and preserved. */
+const renderTimeoutOptions = (current: number) =>
+  [...new Set([10, 15, 20, 30, 45, 60, current])].sort((a, b) => a - b).map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }))
 
 const readPageOptions = Array.from({ length: WEB_SEARCH_MAX_READ_PAGES + 1 }, (_, count) => ({
   value: String(count),
@@ -201,6 +212,42 @@ function WebSearchForm({ saved }: { readonly saved: WebSearchSettings }) {
         </Select>}
       />
       <SettingsRow
+        label="Render pages with a browser (for JavaScript sites)"
+        hint="Opens pages in the Chrome, Edge or Chromium already on this computer, without your profile or cookies, so the model sees pages built by JavaScript. Fallback renders only pages a plain read finds nearly empty. Sites that block automated browsers stay unread."
+        control={<Select
+          items={renderOptions}
+          value={saved.renderPages}
+          disabled={busy}
+          onValueChange={(next) => {
+            const chosen = renderOptions.find((option) => option.value === next)
+            if (chosen !== undefined && chosen.value !== saved.renderPages) commit({ renderPages: chosen.value })
+          }}
+        >
+          <SelectTrigger aria-label="Render pages with a browser" className="w-32 text-[13px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {renderOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>}
+      />
+      {saved.renderPages !== "off" && <SettingsRow
+        nested
+        label="Browser time per page"
+        control={<Select
+          items={renderTimeoutOptions(saved.renderTimeoutSeconds)}
+          value={String(saved.renderTimeoutSeconds)}
+          disabled={busy}
+          onValueChange={(next) => {
+            const parsed = Number(next)
+            if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 60 && parsed !== saved.renderTimeoutSeconds) commit({ renderTimeoutSeconds: parsed })
+          }}
+        >
+          <SelectTrigger aria-label="Browser time per page" className="w-32 text-[13px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {renderTimeoutOptions(saved.renderTimeoutSeconds).map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          </SelectContent>
+        </Select>}
+      />}
+      <SettingsRow
         label="Accept cookie consent when reading pages"
         hint="Reads YouTube and Google pages that otherwise show only their consent page, by sending them their « Reject all » consent cookie (SOCS), to those sites only. No cookie of yours is ever sent and none is kept. Other sites’ banners are not handled: a page they hide stays unread."
         control={<Switch aria-label="Accept cookie consent when reading pages" checked={saved.acceptConsent} disabled={busy} onCheckedChange={(checked) => commit({ acceptConsent: checked })} />}
@@ -208,7 +255,7 @@ function WebSearchForm({ saved }: { readonly saved: WebSearchSettings }) {
       <SettingsRow
         label="Test the instance"
         hint={testResult !== undefined
-          ? `SearXNG answered with ${testResult.results === 1 ? "1 result" : `${testResult.results} results`}${saved.readPages > 0 ? `; ${testResult.pagesRead} ${testResult.pagesRead === 1 ? "page" : "pages"} read` : ""}.`
+          ? `SearXNG answered with ${testResult.results === 1 ? "1 result" : `${testResult.results} results`}${saved.readPages > 0 ? `; ${testResult.pagesRead} ${testResult.pagesRead === 1 ? "page" : "pages"} read` : ""}${saved.renderPages === "off" ? "" : testResult.browser === null ? "; no browser found to render JavaScript pages" : `; JavaScript pages render in ${testResult.browser}`}.`
           : "Runs one search with the address above, saved or not."}
         alert={tested && testError !== undefined ? <ErrorNotice title="The test search failed" description={testError} /> : undefined}
         control={<Button

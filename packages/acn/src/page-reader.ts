@@ -105,7 +105,7 @@ class PageRefused extends Error {}
 class PageUnreachable extends Data.TaggedError("PageUnreachable")<{ readonly reason: string }> {}
 
 /** Resolves a host name and refuses it unless every address it resolves to is public. */
-const publicLookup = (
+export const publicLookup = (
   hostname: string,
   options: { readonly family?: number | string; readonly all?: boolean },
   callback: (error: NodeJS.ErrnoException | null, address: string | ReadonlyArray<LookupAddress>, family?: number) => void,
@@ -313,7 +313,7 @@ const youtubeChannel = async (html: string, options: ReadOptions, max: number, s
  * many redirects, a consent or bot wall, a page that isn't text, or one that takes longer than the
  * timeout. YouTube channel and video pages are read from the data they embed.
  */
-export const readPage = (
+const readPlain = (
   address: string,
   options: ReadOptions & { readonly timeoutMs?: number },
 ): Effect.Effect<PageRead> => {
@@ -368,4 +368,57 @@ export const readPage = (
           : "the site could not be reached",
     }),
   }).pipe(Effect.catchAll((failure) => Effect.succeed(unread(failure.reason))))
+}
+
+/** How pages are rendered in a browser: never, when a plain read finds little text, or every time. */
+export type RenderMode = "off" | "fallback" | "always"
+
+/** Less readable text than this means the page is mostly built in the browser. */
+export const SPARSE_TEXT_CHARS = 200
+
+/**
+ * Whether a plain read should be followed by a render in the browser: in fallback mode, when it found
+ * little or no text. A page that refused automated reading, or one that isn't reachable or public, is
+ * not retried in a browser.
+ */
+export const shouldRender = (mode: RenderMode, read: PageRead): boolean => {
+  if (mode === "off") return false
+  if (read._tag === "Read") return read.text.length < SPARSE_TEXT_CHARS
+  return read.reason.startsWith("the page has no readable text")
+}
+
+/** The better of a plain read and a render of the same page: the one that read more. */
+export const betterRead = (plain: PageRead, rendered: PageRead): PageRead => {
+  if (rendered._tag === "Read") return plain._tag === "Read" && plain.text.length >= rendered.text.length ? plain : rendered
+  // A render that failed says why when the plain read found little or nothing; else the plain text stays.
+  return plain._tag === "Read" && plain.text.length >= SPARSE_TEXT_CHARS ? plain : rendered
+}
+
+/**
+ * A page as the model reads it: read plainly, and rendered in a browser too when `render` asks for it
+ * (always, or as a fallback when the plain read found little text). YouTube is always read from the
+ * data its pages embed.
+ */
+export const readPage = (
+  address: string,
+  options: ReadOptions & {
+    readonly timeoutMs?: number
+    readonly render?: { readonly mode: RenderMode; readonly page: (address: string) => Effect.Effect<PageRead> }
+  },
+): Effect.Effect<PageRead> => {
+  const plain = readPlain(address, options)
+  const render = options.render
+  let youtube = false
+  try {
+    youtube = isYouTube(new URL(address).hostname)
+  } catch {
+    // An invalid address is said so by the plain read.
+  }
+  if (render === undefined || render.mode === "off" || youtube) return plain
+  if (render.mode === "always") {
+    return Effect.flatMap(render.page(address), (rendered) =>
+      rendered._tag === "Read" ? Effect.succeed(rendered) : Effect.map(plain, (read) => betterRead(read, rendered)))
+  }
+  return Effect.flatMap(plain, (read) =>
+    shouldRender(render.mode, read) ? Effect.map(render.page(address), (rendered) => betterRead(read, rendered)) : Effect.succeed(read))
 }
